@@ -52,8 +52,35 @@ static pid_t launch_tracee(char *const argv[])
      *
      * Em erro, imprima uma mensagem com perror() e retorne -1.
      */
-    fprintf(stderr, "erro: TODO Semana 2: implementar launch_tracee()\n");
-    return -1;
+    //nossa solução:(Guilherme)
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        perror("fork");
+        return -1;
+    }
+
+    if (pid == 0) {
+        // processo filho
+
+        if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) < 0) {
+            perror("ptrace TRACEME");
+            exit(1);
+        }
+
+        raise(SIGSTOP);
+
+        execvp(argv[0], argv);
+
+        // só chega aqui se execvp falhar
+        perror("execvp");
+        exit(1);
+    }
+
+
+   // fprintf(stderr, "erro: TODO Semana 2: implementar launch_tracee()\n");
+   //processo pai
+    return pid;
 }
 
 static int wait_for_initial_stop(pid_t child)
@@ -66,8 +93,22 @@ static int wait_for_initial_stop(pid_t child)
      *
      * Retorne 0 se o filho parou como esperado, -1 em erro.
      */
-    fprintf(stderr, "erro: TODO Semana 2: implementar wait_for_initial_stop()\n");
-    return -1;
+    //nossa solução: (Atualizado(Marcelo 07/05) - finalizar os pedidos da semana 2 ))
+    if(pid == 0){
+        raise(SIGSTOP);
+    }else if(pid>0){
+        waitpid(pid, status, 0);
+
+        if (WIFSTOPPED(status) && WSTOPSIG(status) == SIGSTOP) { // veriificação se está parado e se foi parado pelo SIGSTOP
+            return 0; // retorno ok, filho parou como esperado
+        } else {
+            fprintf(stderr, "Filho não parou\n");
+            return -1;
+        }
+    }else{
+        perror("fork");
+        return -1;
+    }   
 }
 
 static int configure_trace_options(pid_t child)
@@ -78,8 +119,13 @@ static int configure_trace_options(pid_t child)
      * Configure PTRACE_O_TRACESYSGOOD com PTRACE_SETOPTIONS.
      * Isso ajuda a diferenciar paradas de syscall de outros sinais.
      */
-    fprintf(stderr, "erro: TODO Semana 3: implementar configure_trace_options()\n");
-    return -1;
+    //nossa solução (Atualizado - User: Marcelo Chaddad - dia: 21/05)
+    //usamos o ptrace(que dentro do if já 'roda' o comando) para diferenciar as syscall
+    if(ptrace(PTRACE_SETOPTIONS,child, 0,PTRACE_O_TRACESYSGOOD) == -1){ // senão for por syscall ele retorna -1
+        perror("ptrace -- SETOPTIONS / TRACESYSGOOD");
+        return -1;
+    }
+    return 0; //Como passou retornar -1, passamos 0 para passar verdadeiro
 }
 
 static int resume_until_next_syscall(pid_t child, int signal_to_deliver)
@@ -92,8 +138,13 @@ static int resume_until_next_syscall(pid_t child, int signal_to_deliver)
      *
      * signal_to_deliver deve ser repassado como quarto argumento do ptrace.
      */
-    fprintf(stderr, "erro: TODO Semana 3: implementar resume_until_next_syscall()\n");
-    return -1;
+    //Nossa solução (Atualizado - User: Marcelo Chaddad - dia: 21/05)
+    //usamos o PTRACE_SYSCALL para que o filho continuasse seu caminho com até a parada pela proxima syscall, com a habilidade de mandar sinais pelo caminho
+    if(ptrace(PTRACE_SYSCALL,child, 0, signal_to_deliver) == -1){
+        perror("ptrace(PTRACE_SYSCALL) | sign_to_deliver");
+        return -1;
+    }
+    return 0;
 }
 
 static int wait_for_syscall_stop(pid_t child, int *status)
@@ -114,8 +165,33 @@ static int wait_for_syscall_stop(pid_t child, int *status)
      * - com PTRACE_O_TRACESYSGOOD, syscall-stops aparecem com bit 0x80.
      * - paradas SIGTRAP comuns nao devem ser entregues de volta ao filho.
      */
-    fprintf(stderr, "erro: TODO Semana 3: implementar wait_for_syscall_stop()\n");
-    return -1;
+    //Nossa solução:(Atualizado - User: Marcelo Chaddad - dia: 21/05)
+    while(1){
+        //pro waitpid é o próprio ponteiro
+     if(waitpid(child, status,0)== -1){ //validação
+            return -1;
+        }
+        //retorno 0, caso normal
+        //deve passar dentro do que está no enderesso status, não no ponteiro
+        if(WIFEXITED(*status) || WIFSIGNALED(*status)){
+            return 0;
+        }
+        //Parado do filho
+        if(WIFSTOPPED(*status)){
+            if(WSTOPSIG(*status) == (SIGTRAP|0x80)){
+                printf("Filho parou por SYSCALL");
+                return 1; //Parado por siscal
+            }
+            //Se ele não parou, ele vai executar a função resume_until_next_syscall com seus parametros
+            if (resume_until_next_syscall(child, 0) == -1) { //caso falhe também
+                return -1;
+            }
+            continue; //mandar continuar, é mais para ser lúdico
+
+             //filho não deve recebrer SIGTRAP comum
+            //Podemos usar também a função resume_until_nextsyscall;
+        }
+    }
 }
 
 int trace_program(char *const argv[],
